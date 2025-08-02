@@ -24,6 +24,9 @@ contract Market is Initializable, AccessControlUpgradeable, PausableUpgradeable,
   bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
   bytes32 public constant EMERGENCY_ADMIN_ROLE = keccak256("EMERGENCY_ADMIN_ROLE");
 
+  /// @notice Maximum number of maturities to be liquidated in a single transaction.
+  uint256 public constant MAX_LIQUIDATION_MATURITIES = 10;
+
   /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
   Auditor public immutable auditor;
 
@@ -585,7 +588,7 @@ contract Market is Initializable, AccessControlUpgradeable, PausableUpgradeable,
       uint256 packedMaturities = account.fixedBorrows;
       uint256 maturity = packedMaturities & ((1 << 32) - 1);
       packedMaturities = packedMaturities >> 32;
-      while (packedMaturities != 0 && maxAssets != 0) {
+      for (uint256 i = 0; packedMaturities != 0 && maxAssets != 0 && i < MAX_LIQUIDATION_MATURITIES; ++i) {
         if (packedMaturities & 1 != 0) {
           uint256 actualRepay;
           if (block.timestamp < maturity) {
@@ -681,6 +684,8 @@ contract Market is Initializable, AccessControlUpgradeable, PausableUpgradeable,
           account.fixedBorrows = account.fixedBorrows.clearMaturity(maturity);
 
           emit RepayAtMaturity(maturity, msg.sender, borrower, badDebt, badDebt);
+        } else {
+          emit BadDebtNotCleared(borrower, badDebt);
         }
       }
       packedMaturities >>= 1;
@@ -1179,7 +1184,6 @@ contract Market is Initializable, AccessControlUpgradeable, PausableUpgradeable,
 
     uint256 deposits = fixedPrincipals(account, a.fixedDeposits, false);
     if (deposits != 0) {
-      handleRewards(false, account);
       fixedOps.deposits += deposits - fixedConsolidated[account].deposits;
       fixedConsolidated[account].deposits = deposits;
     }
@@ -1359,6 +1363,11 @@ contract Market is Initializable, AccessControlUpgradeable, PausableUpgradeable,
   /// @param borrower address which was cleared from bad debt.
   /// @param assets amount that was subtracted from the borrower's debt and spread to the `earningsAccumulator`.
   event SpreadBadDebt(address indexed borrower, uint256 assets);
+
+  /// @notice Emitted when an account is cleared from bad debt, but the `earningsAccumulator` was insufficient.
+  /// @param borrower address which was not cleared from bad debt.
+  /// @param debtAmount amount that was not covered from the borrower's debt.
+  event BadDebtNotCleared(address indexed borrower, uint256 debtAmount);
 
   /// @notice Emitted when the backupFeeRate parameter is changed by admin.
   /// @param backupFeeRate rate charged to the fixed pools to be accrued by the floating depositors.
